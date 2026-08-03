@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Multi‑cluster Voronoi</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background: #2c241e;
+            overflow: hidden;
+            touch-action: none;
+        }
+
+        canvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+            cursor: crosshair;
+        }
+
+        #info {
+            position: fixed;
+            bottom: 24px;
+            left: 0;
+            right: 0;
+            text-align: center;
+            font: 300 14px/1.6 'Segoe UI', system-ui, sans-serif;
+            color: rgba(210, 190, 175, 0.4);
+            letter-spacing: 0.05em;
+            pointer-events: none;
+            text-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
+            transition: opacity 0.4s ease;
+        }
+
+        #info span {
+            background: rgba(30, 24, 20, 0.4);
+            backdrop-filter: blur(4px);
+            padding: 6px 20px;
+            border-radius: 30px;
+            border: 1px solid rgba(210, 190, 175, 0.06);
+        }
+
+        #info.hidden {
+            opacity: 0;
+            pointer-events: none;
+        }
+    </style>
+</head>
+
+<body>
+
+    <!-- Instruction bar – press 'h' to toggle visibility 
+    <div id="info"><span>tap to add a radial cluster · r to randomize · c to clear · h to hide</span></div>-->
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.4/p5.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/d3-delaunay@6"></script>
+
+    <script>
+        // ─── Multi‑cluster Voronoi ──────────────────────────────────────
+
+        let sites = [];
+        let cells = [];
+        let cellColors = [];
+
+        const naturalPalette = [
+            [160, 180, 140], [180, 200, 170], [140, 165, 135], [120, 150, 130],
+            [200, 130, 100], [220, 160, 130], [180, 110, 85], [190, 140, 115],
+            [210, 180, 120], [230, 200, 160], [195, 165, 105], [215, 185, 140],
+            [180, 120, 90], [140, 110, 95], [160, 130, 110],
+            [100, 140, 150], [130, 165, 170], [120, 155, 160], [85, 125, 135],
+            [160, 140, 150], [180, 170, 160], [150, 135, 140], [200, 185, 170],
+        ];
+
+        function setup() {
+            createCanvas(windowWidth, windowHeight);
+            background(44, 36, 30);
+            addRadialCluster(width / 2, height / 2, 6, 3, 0.08);
+            computeVoronoi();
+        }
+
+        function addRadialCluster(cx, cy, rings = 5, basePoints = 8, jitter = 0.12) {
+            const maxR = min(width, height) * 0.15;
+            for (let ring = 0; ring < rings; ring++) {
+                const r = map(ring, 0, rings - 1, maxR * 0.2, maxR);
+                const n = floor(basePoints + ring * 2.5);
+                for (let i = 0; i < n; i++) {
+                    let angle = (TWO_PI / n) * i + random(-0.2, 0.2);
+                    let rJitter = r + random(-r * jitter, r * jitter);
+                    let x = constrain(cx + cos(angle) * rJitter, 5, width - 5);
+                    let y = constrain(cy + sin(angle) * rJitter, 5, height - 5);
+                    sites.push({ x, y });
+                    cellColors.push(randomNaturalColor());
+                }
+            }
+            sites.push({ x: cx, y: cy });
+            cellColors.push(randomNaturalColor());
+        }
+
+        function mousePressed() {
+            addRadialCluster(mouseX, mouseY);
+            computeVoronoi();
+        }
+
+        function touchStarted() {
+            if (touches.length > 0) {
+                let t = touches[0];
+                addRadialCluster(t.x, t.y);
+                computeVoronoi();
+            }
+            return false;
+        }
+
+        function keyPressed() {
+            if (key === 'r' || key === 'R') {
+                sites = [];
+                cellColors = [];
+                let numClusters = floor(random(3, 7));
+                for (let i = 0; i < numClusters; i++) {
+                    let cx = random(width);
+                    let cy = random(height);
+                    let rings = floor(random(3, 6));
+                    let base = floor(random(6, 12));
+                    let jit = random(0.08, 0.18);
+                    addRadialCluster(cx, cy, rings, base, jit);
+                }
+                computeVoronoi();
+            }
+            if (key === 'c' || key === 'C') {
+                sites = [];
+                cellColors = [];
+                addRadialCluster(width / 2, height / 2, 6, 8, 0.1);
+                computeVoronoi();
+            }
+            // ─── NEW: toggle instruction bar ──────────────────────────
+            if (key === 'h' || key === 'H') {
+                const info = document.getElementById('info');
+                info.classList.toggle('hidden');
+            }
+        }
+
+        function computeVoronoi() {
+            if (sites.length < 3) {
+                cells = [];
+                return;
+            }
+            const points = sites.map(s => [s.x, s.y]);
+            const delaunay = d3.Delaunay.from(points);
+            const voronoi = delaunay.voronoi([0, 0, width, height]);
+            cells = [];
+            for (let i = 0; i < sites.length; i++) {
+                const poly = voronoi.cellPolygon(i);
+                if (poly) {
+                    const polygon = poly.map(p => ({ x: p[0], y: p[1] }));
+                    cells.push({
+                        polygon: polygon,
+                        siteIndex: i,
+                        color: cellColors[i] || [180, 160, 140, 160]
+                    });
+                }
+            }
+        }
+
+        function draw() {
+            background(44, 36, 30);
+            for (let cell of cells) {
+                const poly = cell.polygon;
+                if (poly.length < 3) continue;
+                const col = cell.color;
+                fill(col[0], col[1], col[2], col[3] || 170);
+                noStroke();
+                beginShape();
+                for (let p of poly) vertex(p.x, p.y);
+                endShape(CLOSE);
+                stroke(220, 210, 190, 60);
+                strokeWeight(1.0);
+                noFill();
+                beginShape();
+                for (let p of poly) vertex(p.x, p.y);
+                endShape(CLOSE);
+            }
+            for (let i = 0; i < sites.length; i++) {
+                const s = sites[i];
+                noStroke();
+                fill(60, 50, 42, 50);
+                ellipse(s.x, s.y, 3, 3);
+            }
+            noStroke();
+            fill(200, 185, 170, 40);
+            textSize(13);
+            textFont('monospace');
+            textAlign(LEFT, TOP);
+            text('sites: ' + sites.length, 16, 16);
+        }
+
+        function randomNaturalColor() {
+            const base = random(naturalPalette);
+            let r = base[0] + random(-12, 12);
+            let g = base[1] + random(-12, 12);
+            let b = base[2] + random(-12, 12);
+            r = constrain(r, 60, 255);
+            g = constrain(g, 60, 255);
+            b = constrain(b, 60, 255);
+            const a = random(140, 210);
+            return [r, g, b, a];
+        }
+
+        function windowResized() {
+            resizeCanvas(windowWidth, windowHeight);
+            computeVoronoi();
+        }
+    </script>
+</body>
+
+</html>
